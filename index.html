@@ -740,7 +740,7 @@ function update() {
   let mtx = Math.floor(mx / TILE), mty = Math.floor(my / TILE);
   let reach = 5 * TILE;
   let pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
-  let dist = Math.sqrt((mtx * TILE + TILE / 2 - pcx) ** 2 + (mty * TILE + TILE / 2 - pcy) ** 2);
+  let dist = Math.sqrt(Math.pow(mtx * TILE + TILE / 2 - pcx, 2) + Math.pow(mty * TILE + TILE / 2 - pcy, 2));
   let inReach = dist < reach;
 
   // Attack cooldown
@@ -918,7 +918,7 @@ function draw() {
   let mx = mouse.x + camX, my = mouse.y + camY;
   let mtx = Math.floor(mx / TILE), mty = Math.floor(my / TILE);
   let pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
-  let dist = Math.sqrt((mtx * TILE + TILE / 2 - pcx) ** 2 + (mty * TILE + TILE / 2 - pcy) ** 2);
+  let dist = Math.sqrt(Math.pow(mtx * TILE + TILE / 2 - pcx, 2) + Math.pow(mty * TILE + TILE / 2 - pcy, 2));
   if (dist < 5 * TILE && mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) {
     ctx.strokeStyle = isTouch ? 'rgba(255,255,100,0.7)' : 'rgba(255,255,255,0.5)';
     ctx.lineWidth = isTouch ? 3 : 2;
