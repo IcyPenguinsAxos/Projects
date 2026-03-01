@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Paper Minecraft - Penguin Edition</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #1a1a2e; overflow: hidden; font-family: 'Courier New', monospace; }
+canvas { display: block; image-rendering: pixelated; }
+#ui {
+  position: fixed; top: 10px; left: 10px; color: #fff; font-size: 14px;
+  text-shadow: 2px 2px 0 #000; pointer-events: none; z-index: 10;
+}
+#hotbar {
+  position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 4px; z-index: 10;
+}
+.slot {
+  width: 48px; height: 48px; border: 2px solid #555; background: rgba(0,0,0,0.6);
+  display: flex; align-items: center; justify-content: center; position: relative;
+  cursor: pointer;
+}
+.slot.active { border-color: #fff; background: rgba(255,255,255,0.15); }
+.slot canvas { image-rendering: pixelated; }
+.slot-count {
+  position: absolute; bottom: 2px; right: 4px; color: #fff; font-size: 11px;
+  font-family: 'Courier New', monospace; text-shadow: 1px 1px 0 #000;
+}
+#title-screen {
+  position: fixed; inset: 0; background: #2d1b00;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  z-index: 100;
+}
+#title-screen h1 { color: #fff; font-size: 36px; text-shadow: 3px 3px 0 #000; margin-bottom: 8px; }
+#title-screen p { color: #aaa; font-size: 14px; margin-bottom: 30px; }
+#title-screen button {
+  padding: 12px 40px; font-size: 18px; font-family: 'Courier New', monospace;
+  background: #4a4a4a; color: #fff; border: 3px solid #666; cursor: pointer;
+}
+#title-screen button:hover { background: #5a5a5a; border-color: #888; }
+#controls-info {
+  color: #777; font-size: 11px; margin-top: 20px; text-align: center; line-height: 1.6;
+}
+#death-screen {
+  position: fixed; inset: 0; background: rgba(180,0,0,0.65);
+  display: none; flex-direction: column; align-items: center; justify-content: center;
+  z-index: 100;
+}
+#death-screen h1 { color: #fff; font-size: 40px; text-shadow: 3px 3px 0 #000; margin-bottom: 20px; }
+#death-screen button {
+  padding: 10px 30px; font-size: 16px; font-family: 'Courier New', monospace;
+  background: #4a4a4a; color: #fff; border: 3px solid #666; cursor: pointer;
+}
+</style>
+</head>
+<body>
+<div id="title-screen">
+  <h1>Paper Minecraft</h1>
+  <p>Penguin Edition</p>
+  <button onclick="startGame()">Play</button>
+  <div id="controls-info">
+    WASD / Arrow Keys - Move &amp; Jump<br>
+    Left Click - Break Block | Right Click - Place Block<br>
+    1-9 - Select Hotbar Slot | E - Eat Steak<br>
+    Mouse Wheel - Scroll Hotbar
+  </div>
+</div>
+<div id="death-screen">
+  <h1>You Died!</h1>
+  <button onclick="respawn()">Respawn</button>
+</div>
+<div id="ui">
+  <div id="health"></div>
+  <div id="hunger"></div>
+  <div id="coords"></div>
+</div>
+<div id="hotbar"></div>
+<canvas id="game"></canvas>
+
+<script>
+// ── Constants ──
+const TILE = 32, COLS = 256, ROWS = 80, GROUND = 50;
+const GRAVITY = 0.5, JUMP_FORCE = -9, MOVE_SPEED = 3.5, MAX_FALL = 12;
+const SKY_TOP = '#7ec8e3', SKY_BOT = '#c9e8f5';
+
+// Block types
+const B = {
+  AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, WOOD: 4, LEAVES: 5,
+  PLANKS: 6, SAND: 7, WATER: 8, BEDROCK: 9, COAL_ORE: 10, IRON_ORE: 11
+};
+const BLOCK_COLORS = {
+  [B.GRASS]:    ['#5b8731','#4a7528','#6b9a3a','#3d6420'],
+  [B.DIRT]:     ['#8b6914','#7a5c10','#9a7618','#6e500d'],
+  [B.STONE]:    ['#888','#7a7a7a','#999','#6e6e6e'],
+  [B.WOOD]:     ['#6b4423','#5a3a1d','#7c5030','#4d3218'],
+  [B.LEAVES]:   ['#2d7a2d','#267026','#389038','#1f601f'],
+  [B.PLANKS]:   ['#c4a050','#b89545','#d4ad5e','#a8883c'],
+  [B.SAND]:     ['#e8d88c','#dccf80','#f0e098','#d0c070'],
+  [B.WATER]:    ['rgba(30,90,200,0.6)','rgba(25,80,180,0.6)','rgba(40,100,210,0.6)','rgba(20,70,170,0.6)'],
+  [B.BEDROCK]:  ['#333','#2a2a2a','#3c3c3c','#222'],
+  [B.COAL_ORE]: ['#555','#444','#666','#383838'],
+  [B.IRON_ORE]: ['#aaa08a','#9a9078','#bbb098','#8a806a'],
+};
+const BLOCK_NAMES = {
+  [B.GRASS]:'Grass',[B.DIRT]:'Dirt',[B.STONE]:'Stone',[B.WOOD]:'Wood',
+  [B.LEAVES]:'Leaves',[B.PLANKS]:'Planks',[B.SAND]:'Sand',[B.BEDROCK]:'Bedrock',
+  [B.COAL_ORE]:'Coal Ore',[B.IRON_ORE]:'Iron Ore'
+};
+const BREAKABLE = new Set([B.GRASS,B.DIRT,B.STONE,B.WOOD,B.LEAVES,B.PLANKS,B.SAND,B.COAL_ORE,B.IRON_ORE]);
+const SOLID = new Set([B.GRASS,B.DIRT,B.STONE,B.WOOD,B.LEAVES,B.PLANKS,B.SAND,B.BEDROCK,B.COAL_ORE,B.IRON_ORE]);
+
+// ── Canvas ──
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize);
+resize();
+
+// ── World Gen ──
+let world = [];
+function noise(x) {
+  let v = Math.sin(x * 0.05) * 4 + Math.sin(x * 0.12) * 2 + Math.sin(x * 0.02) * 6;
+  return Math.floor(v);
+}
+
+function generateWorld() {
+  world = [];
+  for (let x = 0; x < COLS; x++) {
+    world[x] = [];
+    let h = GROUND + noise(x);
+    for (let y = 0; y < ROWS; y++) {
+      if (y === ROWS - 1) world[x][y] = B.BEDROCK;
+      else if (y > h + 20) {
+        // Deep underground
+        let r = Math.random();
+        if (r < 0.03) world[x][y] = B.IRON_ORE;
+        else if (r < 0.08) world[x][y] = B.COAL_ORE;
+        else world[x][y] = B.STONE;
+      } else if (y > h + 4) {
+        let r = Math.random();
+        if (r < 0.04) world[x][y] = B.COAL_ORE;
+        else world[x][y] = B.STONE;
+      }
+      else if (y > h) world[x][y] = B.DIRT;
+      else if (y === h) world[x][y] = B.GRASS;
+      else world[x][y] = B.AIR;
+    }
+  }
+  // Trees
+  for (let x = 4; x < COLS - 4; x += Math.floor(Math.random() * 8) + 6) {
+    let h = GROUND + noise(x);
+    let treeH = Math.floor(Math.random() * 3) + 4;
+    for (let ty = 0; ty < treeH; ty++) {
+      if (h - 1 - ty >= 0) world[x][h - 1 - ty] = B.WOOD;
+    }
+    let top = h - treeH;
+    for (let lx = -2; lx <= 2; lx++) {
+      for (let ly = -2; ly <= 1; ly++) {
+        let wx = x + lx, wy = top + ly;
+        if (wx >= 0 && wx < COLS && wy >= 0 && wy < ROWS && world[wx][wy] === B.AIR) {
+          if (Math.abs(lx) < 2 || Math.abs(ly) < 2 || Math.random() > 0.4)
+            world[wx][wy] = B.LEAVES;
+        }
+      }
+    }
+  }
+  // Water pools
+  for (let x = 10; x < COLS - 10; x += Math.floor(Math.random() * 40) + 30) {
+    let h = GROUND + noise(x);
+    let w = Math.floor(Math.random() * 4) + 3;
+    for (let dx = -w; dx <= w; dx++) {
+      let wx = x + dx;
+      if (wx >= 0 && wx < COLS) {
+        if (world[wx][h] === B.GRASS) world[wx][h] = B.SAND;
+        if (world[wx][h - 1] === B.AIR) world[wx][h - 1] = B.WATER;
+      }
+    }
+  }
+}
+
+// ── Player (Penguin Steve) ──
+let player = {
+  x: 128 * TILE, y: 0, vx: 0, vy: 0,
+  w: 22, h: 30, onGround: false, dir: 1,
+  health: 20, maxHealth: 20, hunger: 20, maxHunger: 20,
+  breakProgress: 0, breakTarget: null,
+  inventory: [], // {id, count}
+  hotbarSlot: 0,
+};
+const INV_SIZE = 9;
+
+function initPlayer() {
+  let spawnX = 128;
+  let h = GROUND + noise(spawnX);
+  player.x = spawnX * TILE + 5;
+  player.y = (h - 2) * TILE;
+  player.vx = 0; player.vy = 0;
+  player.health = 20; player.hunger = 20;
+  player.onGround = false;
+  player.breakProgress = 0; player.breakTarget = null;
+  player.inventory = [];
+  for (let i = 0; i < INV_SIZE; i++) player.inventory.push({ id: B.AIR, count: 0 });
+  // Start with some planks
+  player.inventory[0] = { id: B.PLANKS, count: 10 };
+}
+
+function addToInventory(blockId, count) {
+  // Try stack
+  for (let i = 0; i < INV_SIZE; i++) {
+    if (player.inventory[i].id === blockId && player.inventory[i].count < 64) {
+      let add = Math.min(count, 64 - player.inventory[i].count);
+      player.inventory[i].count += add;
+      count -= add;
+      if (count <= 0) return true;
+    }
+  }
+  // Try empty
+  for (let i = 0; i < INV_SIZE; i++) {
+    if (player.inventory[i].id === B.AIR) {
+      player.inventory[i] = { id: blockId, count: Math.min(count, 64) };
+      count -= Math.min(count, 64);
+      if (count <= 0) return true;
+    }
+  }
+  return count <= 0;
+}
+
+// steak item id = 100
+const STEAK_ID = 100;
+function addSteak(count) {
+  for (let i = 0; i < INV_SIZE; i++) {
+    if (player.inventory[i].id === STEAK_ID && player.inventory[i].count < 64) {
+      let add = Math.min(count, 64 - player.inventory[i].count);
+      player.inventory[i].count += add;
+      count -= add;
+      if (count <= 0) return;
+    }
+  }
+  for (let i = 0; i < INV_SIZE; i++) {
+    if (player.inventory[i].id === B.AIR) {
+      player.inventory[i] = { id: STEAK_ID, count: Math.min(count, 64) };
+      count -= Math.min(count, 64);
+      if (count <= 0) return;
+    }
+  }
+}
+
+// ── Axolotls ──
+let axolotls = [];
+const AXO_COLORS = ['#f0a0c0','#e8c840','#50c8e8','#8060c0','#d0d0d0'];
+
+function spawnAxolotls() {
+  axolotls = [];
+  for (let i = 0; i < 15; i++) {
+    let ax = Math.floor(Math.random() * (COLS - 20)) + 10;
+    let h = GROUND + noise(ax);
+    axolotls.push({
+      x: ax * TILE, y: (h - 1) * TILE,
+      vx: (Math.random() - 0.5) * 1.5, vy: 0,
+      w: 24, h: 14, dir: 1,
+      health: 10, maxHealth: 10,
+      color: AXO_COLORS[Math.floor(Math.random() * AXO_COLORS.length)],
+      moveTimer: Math.random() * 200,
+      alive: true,
+      deathTimer: 0,
+    });
+  }
+}
+
+// ── Particles ──
+let particles = [];
+function spawnParticles(x, y, color, count) {
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x, y, vx: (Math.random() - 0.5) * 4, vy: -Math.random() * 3 - 1,
+      life: 30 + Math.random() * 20, color, size: 2 + Math.random() * 3,
+    });
+  }
+}
+
+// ── Floating text ──
+let floatingTexts = [];
+function spawnFloatingText(x, y, text, color) {
+  floatingTexts.push({ x, y, text, color, life: 60, vy: -1 });
+}
+
+// ── Input ──
+const keys = {};
+let mouse = { x: 0, y: 0, left: false, right: false };
+
+window.addEventListener('keydown', e => { keys[e.code] = true; if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+canvas.addEventListener('mousedown', e => { e.preventDefault(); if (e.button === 0) mouse.left = true; if (e.button === 2) mouse.right = true; });
+canvas.addEventListener('mouseup', e => { if (e.button === 0) mouse.left = false; if (e.button === 2) mouse.right = false; player.breakProgress = 0; player.breakTarget = null; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  if (e.deltaY > 0) player.hotbarSlot = (player.hotbarSlot + 1) % INV_SIZE;
+  else player.hotbarSlot = (player.hotbarSlot - 1 + INV_SIZE) % INV_SIZE;
+  updateHotbar();
+});
+window.addEventListener('keydown', e => {
+  let n = parseInt(e.key);
+  if (n >= 1 && n <= 9) { player.hotbarSlot = n - 1; updateHotbar(); }
+  if (e.code === 'KeyE') eatSteak();
+});
+
+function eatSteak() {
+  let slot = player.inventory[player.hotbarSlot];
+  if (slot.id === STEAK_ID && slot.count > 0 && player.hunger < player.maxHunger) {
+    slot.count--;
+    if (slot.count <= 0) { slot.id = B.AIR; slot.count = 0; }
+    player.hunger = Math.min(player.maxHunger, player.hunger + 8);
+    player.health = Math.min(player.maxHealth, player.health + 3);
+    spawnFloatingText(player.x, player.y - 10, '+8 Hunger', '#c84');
+    updateHotbar();
+  }
+}
+
+// ── Collision helpers ──
+function getTile(px, py) {
+  let tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
+  if (tx < 0 || tx >= COLS || ty < 0 || ty >= ROWS) return B.BEDROCK;
+  return world[tx][ty];
+}
+function isSolid(px, py) { return SOLID.has(getTile(px, py)); }
+
+function moveEntity(e) {
+  e.vy += GRAVITY;
+  if (e.vy > MAX_FALL) e.vy = MAX_FALL;
+
+  // Horizontal
+  let nx = e.x + e.vx;
+  if (!isSolid(nx, e.y) && !isSolid(nx, e.y + e.h - 1) &&
+      !isSolid(nx + e.w, e.y) && !isSolid(nx + e.w, e.y + e.h - 1)) {
+    e.x = nx;
+  } else { e.vx = 0; }
+
+  // Vertical
+  let ny = e.y + e.vy;
+  e.onGround = false;
+  if (e.vy >= 0) {
+    if (isSolid(e.x, ny + e.h) || isSolid(e.x + e.w, ny + e.h)) {
+      e.y = Math.floor((ny + e.h) / TILE) * TILE - e.h;
+      if (e.vy > 10) { // Fall damage
+        if (e === player) player.health -= Math.floor(e.vy - 8);
+      }
+      e.vy = 0; e.onGround = true;
+    } else { e.y = ny; }
+  } else {
+    if (isSolid(e.x, ny) || isSolid(e.x + e.w, ny)) {
+      e.y = Math.floor(ny / TILE) * TILE + TILE;
+      e.vy = 0;
+    } else { e.y = ny; }
+  }
+}
+
+// ── Game state ──
+let gameRunning = false;
+let camX = 0, camY = 0;
+let hungerTimer = 0;
+
+function startGame() {
+  document.getElementById('title-screen').style.display = 'none';
+  generateWorld();
+  initPlayer();
+  spawnAxolotls();
+  gameRunning = true;
+  updateHotbar();
+  requestAnimationFrame(gameLoop);
+}
+
+function respawn() {
+  document.getElementById('death-screen').style.display = 'none';
+  initPlayer();
+  spawnAxolotls();
+  gameRunning = true;
+  updateHotbar();
+}
+
+// ── Hotbar UI ──
+function updateHotbar() {
+  let bar = document.getElementById('hotbar');
+  bar.innerHTML = '';
+  for (let i = 0; i < INV_SIZE; i++) {
+    let div = document.createElement('div');
+    div.className = 'slot' + (i === player.hotbarSlot ? ' active' : '');
+    div.onclick = () => { player.hotbarSlot = i; updateHotbar(); };
+    let item = player.inventory[i];
+    if (item.id !== B.AIR && item.count > 0) {
+      let c = document.createElement('canvas');
+      c.width = 32; c.height = 32;
+      let cc = c.getContext('2d');
+      if (item.id === STEAK_ID) {
+        // Draw steak icon
+        cc.fillStyle = '#8B4513';
+        cc.beginPath(); cc.ellipse(16, 18, 12, 8, 0, 0, Math.PI * 2); cc.fill();
+        cc.fillStyle = '#c0392b';
+        cc.beginPath(); cc.ellipse(16, 16, 10, 6, 0, 0, Math.PI * 2); cc.fill();
+        cc.fillStyle = '#e74c3c';
+        cc.beginPath(); cc.ellipse(14, 15, 5, 3, -0.3, 0, Math.PI * 2); cc.fill();
+      } else {
+        let cols = BLOCK_COLORS[item.id];
+        if (cols) {
+          cc.fillStyle = cols[0]; cc.fillRect(2, 2, 14, 14);
+          cc.fillStyle = cols[1]; cc.fillRect(16, 2, 14, 14);
+          cc.fillStyle = cols[2]; cc.fillRect(2, 16, 14, 14);
+          cc.fillStyle = cols[3]; cc.fillRect(16, 16, 14, 14);
+        }
+      }
+      div.appendChild(c);
+      let cnt = document.createElement('span');
+      cnt.className = 'slot-count';
+      cnt.textContent = item.count > 1 ? item.count : '';
+      div.appendChild(cnt);
+    }
+    bar.appendChild(div);
+  }
+}
+
+// ── Drawing ──
+function drawBlock(x, y, id) {
+  let sx = x * TILE - camX, sy = y * TILE - camY;
+  if (sx > canvas.width || sx + TILE < 0 || sy > canvas.height || sy + TILE < 0) return;
+  let c = BLOCK_COLORS[id];
+  if (!c) return;
+  ctx.fillStyle = c[0]; ctx.fillRect(sx, sy, TILE / 2, TILE / 2);
+  ctx.fillStyle = c[1]; ctx.fillRect(sx + TILE / 2, sy, TILE / 2, TILE / 2);
+  ctx.fillStyle = c[2]; ctx.fillRect(sx, sy + TILE / 2, TILE / 2, TILE / 2);
+  ctx.fillStyle = c[3]; ctx.fillRect(sx + TILE / 2, sy + TILE / 2, TILE / 2, TILE / 2);
+  // Grid line
+  ctx.strokeStyle = 'rgba(0,0,0,0.1)'; ctx.strokeRect(sx, sy, TILE, TILE);
+}
+
+function drawPenguin(px, py, dir) {
+  let sx = px - camX, sy = py - camY;
+  // Body (black)
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(sx + 3, sy + 4, 16, 20);
+  // Belly (white)
+  ctx.fillStyle = '#f0f0f0';
+  ctx.fillRect(sx + 6, sy + 8, 10, 14);
+  // Head
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(sx + 4, sy, 14, 10);
+  // Eyes
+  ctx.fillStyle = '#fff';
+  if (dir > 0) {
+    ctx.fillRect(sx + 12, sy + 2, 4, 4);
+    ctx.fillStyle = '#111';
+    ctx.fillRect(sx + 14, sy + 3, 2, 2);
+  } else {
+    ctx.fillRect(sx + 6, sy + 2, 4, 4);
+    ctx.fillStyle = '#111';
+    ctx.fillRect(sx + 6, sy + 3, 2, 2);
+  }
+  // Beak
+  ctx.fillStyle = '#f0a030';
+  if (dir > 0) ctx.fillRect(sx + 16, sy + 5, 4, 3);
+  else ctx.fillRect(sx + 2, sy + 5, 4, 3);
+  // Feet
+  ctx.fillStyle = '#f0a030';
+  ctx.fillRect(sx + 4, sy + 24, 6, 4);
+  ctx.fillRect(sx + 12, sy + 24, 6, 4);
+  // Flippers
+  ctx.fillStyle = '#222';
+  ctx.fillRect(sx + 0, sy + 10, 4, 12);
+  ctx.fillRect(sx + 18, sy + 10, 4, 12);
+}
+
+function drawAxolotl(axo) {
+  if (!axo.alive) return;
+  let sx = axo.x - camX, sy = axo.y - camY;
+  if (sx > canvas.width + 30 || sx + 30 < -30 || sy > canvas.height + 30 || sy < -30) return;
+  // Body
+  ctx.fillStyle = axo.color;
+  ctx.fillRect(sx + 2, sy + 2, 20, 10);
+  // Head
+  ctx.fillRect(sx + (axo.dir > 0 ? 18 : -4), sy, 8, 10);
+  // Eyes
+  ctx.fillStyle = '#111';
+  if (axo.dir > 0) { ctx.fillRect(sx + 22, sy + 2, 2, 2); }
+  else { ctx.fillRect(sx, sy + 2, 2, 2); }
+  // Legs
+  ctx.fillStyle = axo.color;
+  ctx.fillRect(sx + 2, sy + 10, 3, 4);
+  ctx.fillRect(sx + 8, sy + 10, 3, 4);
+  ctx.fillRect(sx + 14, sy + 10, 3, 4);
+  ctx.fillRect(sx + 19, sy + 10, 3, 4);
+  // Tail
+  let tailX = axo.dir > 0 ? sx - 4 : sx + 22;
+  ctx.fillRect(tailX, sy + 3, 5, 4);
+  // Gills (little frills)
+  ctx.fillStyle = '#e05080';
+  if (axo.dir > 0) {
+    ctx.fillRect(sx + 18, sy - 2, 2, 3);
+    ctx.fillRect(sx + 21, sy - 2, 2, 3);
+  } else {
+    ctx.fillRect(sx + 2, sy - 2, 2, 3);
+    ctx.fillRect(sx + 5, sy - 2, 2, 3);
+  }
+  // Health bar if damaged
+  if (axo.health < axo.maxHealth) {
+    ctx.fillStyle = '#333';
+    ctx.fillRect(sx, sy - 6, 24, 3);
+    ctx.fillStyle = '#e44';
+    ctx.fillRect(sx, sy - 6, 24 * (axo.health / axo.maxHealth), 3);
+  }
+}
+
+function drawSky() {
+  let grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  grad.addColorStop(0, SKY_TOP);
+  grad.addColorStop(1, SKY_BOT);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Sun
+  ctx.fillStyle = '#ffe066';
+  ctx.beginPath();
+  ctx.arc(canvas.width - 100, 80, 35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Clouds
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  for (let i = 0; i < 5; i++) {
+    let cx = ((i * 500 + 100 - camX * 0.1) % (canvas.width + 200)) - 100;
+    let cy = 40 + i * 25;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 50, 15, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 30, cy - 5, 35, 12, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx - 25, cy + 3, 30, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawUI() {
+  // Health
+  let hpText = '';
+  for (let i = 0; i < player.maxHealth / 2; i++) {
+    if (player.health >= (i + 1) * 2) hpText += '\u2764 ';
+    else if (player.health >= i * 2 + 1) hpText += '\uD83E\uDE76 ';
+    else hpText += '\uD83D\uDDA4 ';
+  }
+  document.getElementById('health').textContent = hpText;
+
+  // Hunger
+  let hungerText = '';
+  for (let i = 0; i < player.maxHunger / 2; i++) {
+    if (player.hunger >= (i + 1) * 2) hungerText += '\uD83C\uDF56 ';
+    else hungerText += '\u25CB ';
+  }
+  document.getElementById('hunger').textContent = hungerText;
+
+  let tx = Math.floor(player.x / TILE), ty = Math.floor(player.y / TILE);
+  document.getElementById('coords').textContent = `X: ${tx}  Y: ${ty}`;
+}
+
+// ── Update ──
+let lastTime = 0;
+let attackCooldown = 0;
+
+function update() {
+  // Player movement
+  player.vx = 0;
+  if (keys['KeyA'] || keys['ArrowLeft']) { player.vx = -MOVE_SPEED; player.dir = -1; }
+  if (keys['KeyD'] || keys['ArrowRight']) { player.vx = MOVE_SPEED; player.dir = 1; }
+  if ((keys['KeyW'] || keys['ArrowUp'] || keys['Space']) && player.onGround) {
+    player.vy = JUMP_FORCE;
+  }
+
+  moveEntity(player);
+
+  // Clamp player
+  if (player.x < 0) player.x = 0;
+  if (player.x > (COLS - 1) * TILE) player.x = (COLS - 1) * TILE;
+
+  // Hunger drain
+  hungerTimer++;
+  if (hungerTimer > 300) {
+    hungerTimer = 0;
+    if (player.hunger > 0) {
+      player.hunger--;
+      if (player.hunger > 14) player.health = Math.min(player.maxHealth, player.health + 1);
+    } else {
+      player.health--;
+    }
+  }
+
+  // Death
+  if (player.health <= 0) {
+    gameRunning = false;
+    document.getElementById('death-screen').style.display = 'flex';
+    return;
+  }
+
+  // Camera
+  camX = player.x - canvas.width / 2 + player.w / 2;
+  camY = player.y - canvas.height / 2 + player.h / 2;
+  if (camX < 0) camX = 0;
+  if (camY < 0) camY = 0;
+  if (camX > COLS * TILE - canvas.width) camX = COLS * TILE - canvas.width;
+
+  // Mouse world position
+  let mx = mouse.x + camX, my = mouse.y + camY;
+  let mtx = Math.floor(mx / TILE), mty = Math.floor(my / TILE);
+  let reach = 5 * TILE;
+  let pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+  let dist = Math.sqrt((mtx * TILE + TILE / 2 - pcx) ** 2 + (mty * TILE + TILE / 2 - pcy) ** 2);
+  let inReach = dist < reach;
+
+  // Attack cooldown
+  if (attackCooldown > 0) attackCooldown--;
+
+  // Breaking blocks
+  if (mouse.left && inReach && mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) {
+    let blockId = world[mtx][mty];
+    // Check if clicking an axolotl first
+    let hitAxo = false;
+    for (let axo of axolotls) {
+      if (axo.alive && mx > axo.x && mx < axo.x + axo.w && my > axo.y && my < axo.y + axo.h) {
+        if (attackCooldown <= 0) {
+          axo.health -= 4;
+          attackCooldown = 15;
+          spawnParticles(axo.x + axo.w / 2, axo.y + axo.h / 2, axo.color, 5);
+          if (axo.health <= 0) {
+            axo.alive = false;
+            addSteak(3);
+            spawnFloatingText(axo.x, axo.y - 10, '+3 Steak!', '#c84');
+            spawnParticles(axo.x + axo.w / 2, axo.y, axo.color, 12);
+            updateHotbar();
+          }
+        }
+        hitAxo = true;
+        break;
+      }
+    }
+    if (!hitAxo && BREAKABLE.has(blockId)) {
+      let key = mtx + ',' + mty;
+      if (player.breakTarget !== key) {
+        player.breakTarget = key;
+        player.breakProgress = 0;
+      }
+      player.breakProgress += (blockId === B.STONE || blockId === B.COAL_ORE || blockId === B.IRON_ORE) ? 0.8 : 1.5;
+      if (player.breakProgress >= 100) {
+        world[mtx][mty] = B.AIR;
+        addToInventory(blockId, 1);
+        spawnParticles(mtx * TILE + TILE / 2, mty * TILE + TILE / 2, BLOCK_COLORS[blockId][0], 8);
+        player.breakProgress = 0;
+        player.breakTarget = null;
+        updateHotbar();
+      }
+    }
+  }
+
+  // Placing blocks
+  if (mouse.right && inReach && mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) {
+    let slot = player.inventory[player.hotbarSlot];
+    if (slot.id !== B.AIR && slot.id !== STEAK_ID && slot.count > 0 && world[mtx][mty] === B.AIR) {
+      // Don't place inside player
+      let bx1 = mtx * TILE, by1 = mty * TILE, bx2 = bx1 + TILE, by2 = by1 + TILE;
+      let px1 = player.x, py1 = player.y, px2 = player.x + player.w, py2 = player.y + player.h;
+      if (!(px1 < bx2 && px2 > bx1 && py1 < by2 && py2 > by1)) {
+        world[mtx][mty] = slot.id;
+        slot.count--;
+        if (slot.count <= 0) { slot.id = B.AIR; slot.count = 0; }
+        mouse.right = false;
+        updateHotbar();
+      }
+    }
+  }
+
+  // Axolotl AI
+  for (let axo of axolotls) {
+    if (!axo.alive) continue;
+    axo.moveTimer--;
+    if (axo.moveTimer <= 0) {
+      axo.vx = (Math.random() - 0.5) * 2;
+      axo.dir = axo.vx > 0 ? 1 : -1;
+      axo.moveTimer = 100 + Math.random() * 200;
+      // Random jump
+      if (axo.onGround && Math.random() < 0.3) axo.vy = -6;
+    }
+    moveEntity(axo);
+    if (axo.x < 0) { axo.x = 0; axo.vx *= -1; axo.dir *= -1; }
+    if (axo.x > (COLS - 1) * TILE) { axo.x = (COLS - 1) * TILE; axo.vx *= -1; axo.dir *= -1; }
+  }
+
+  // Respawn axolotls occasionally
+  let aliveCount = axolotls.filter(a => a.alive).length;
+  if (aliveCount < 5 && Math.random() < 0.002) {
+    let ax = Math.floor(Math.random() * (COLS - 20)) + 10;
+    let h = GROUND + noise(ax);
+    axolotls.push({
+      x: ax * TILE, y: (h - 1) * TILE,
+      vx: (Math.random() - 0.5) * 1.5, vy: 0,
+      w: 24, h: 14, dir: 1,
+      health: 10, maxHealth: 10,
+      color: AXO_COLORS[Math.floor(Math.random() * AXO_COLORS.length)],
+      moveTimer: Math.random() * 200,
+      alive: true,
+    });
+  }
+
+  // Particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    let p = particles[i];
+    p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  // Floating texts
+  for (let i = floatingTexts.length - 1; i >= 0; i--) {
+    let t = floatingTexts[i];
+    t.y += t.vy; t.life--;
+    if (t.life <= 0) floatingTexts.splice(i, 1);
+  }
+}
+
+function draw() {
+  drawSky();
+
+  // World
+  let startX = Math.max(0, Math.floor(camX / TILE));
+  let endX = Math.min(COLS, Math.ceil((camX + canvas.width) / TILE) + 1);
+  let startY = Math.max(0, Math.floor(camY / TILE));
+  let endY = Math.min(ROWS, Math.ceil((camY + canvas.height) / TILE) + 1);
+
+  for (let x = startX; x < endX; x++) {
+    for (let y = startY; y < endY; y++) {
+      if (world[x][y] !== B.AIR) drawBlock(x, y, world[x][y]);
+    }
+  }
+
+  // Break overlay
+  if (player.breakTarget && player.breakProgress > 0) {
+    let [bx, by] = player.breakTarget.split(',').map(Number);
+    let sx = bx * TILE - camX, sy = by * TILE - camY;
+    ctx.fillStyle = `rgba(0,0,0,${player.breakProgress / 200})`;
+    ctx.fillRect(sx, sy, TILE, TILE);
+    // Crack lines
+    let cracks = Math.floor(player.breakProgress / 20);
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1;
+    for (let c = 0; c < cracks; c++) {
+      ctx.beginPath();
+      ctx.moveTo(sx + TILE / 2, sy + TILE / 2);
+      let angle = (c / cracks) * Math.PI * 2;
+      ctx.lineTo(sx + TILE / 2 + Math.cos(angle) * TILE / 2, sy + TILE / 2 + Math.sin(angle) * TILE / 2);
+      ctx.stroke();
+    }
+  }
+
+  // Axolotls
+  for (let axo of axolotls) drawAxolotl(axo);
+
+  // Player
+  drawPenguin(player.x, player.y, player.dir);
+
+  // Particles
+  for (let p of particles) {
+    ctx.globalAlpha = p.life / 50;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - camX, p.y - camY, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+
+  // Floating texts
+  ctx.font = 'bold 14px Courier New';
+  ctx.textAlign = 'center';
+  for (let t of floatingTexts) {
+    ctx.globalAlpha = t.life / 60;
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.text, t.x - camX, t.y - camY);
+  }
+  ctx.globalAlpha = 1;
+
+  // Block highlight
+  let mx = mouse.x + camX, my = mouse.y + camY;
+  let mtx = Math.floor(mx / TILE), mty = Math.floor(my / TILE);
+  let pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
+  let dist = Math.sqrt((mtx * TILE + TILE / 2 - pcx) ** 2 + (mty * TILE + TILE / 2 - pcy) ** 2);
+  if (dist < 5 * TILE && mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(mtx * TILE - camX, mty * TILE - camY, TILE, TILE);
+  }
+
+  drawUI();
+}
+
+function gameLoop(t) {
+  if (!gameRunning) return;
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+</script>
+</body>
+</html>
