@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Paper Minecraft - Penguin Edition</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
-body { background: #1a1a2e; overflow: hidden; font-family: 'Courier New', monospace; }
+body { background: #1a1a2e; overflow: hidden; font-family: 'Courier New', monospace; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 canvas { display: block; image-rendering: pixelated; }
 #ui {
   position: fixed; top: 10px; left: 10px; color: #fff; font-size: 14px;
@@ -52,6 +52,29 @@ canvas { display: block; image-rendering: pixelated; }
   padding: 10px 30px; font-size: 16px; font-family: 'Courier New', monospace;
   background: #4a4a4a; color: #fff; border: 3px solid #666; cursor: pointer;
 }
+/* Touch controls */
+#touch-controls { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+.touch-btn {
+  position: absolute; pointer-events: auto;
+  border-radius: 14px; border: 3px solid rgba(255,255,255,0.35);
+  background: rgba(0,0,0,0.35); color: #fff;
+  font-family: 'Courier New', monospace; font-size: 22px; font-weight: bold;
+  display: flex; align-items: center; justify-content: center;
+  text-shadow: 1px 1px 2px #000;
+  -webkit-tap-highlight-color: transparent;
+}
+.touch-btn.active { background: rgba(255,255,255,0.25); border-color: rgba(255,255,255,0.6); }
+#btn-left { bottom: 20px; left: 20px; width: 70px; height: 70px; }
+#btn-right { bottom: 20px; left: 100px; width: 70px; height: 70px; }
+#btn-jump { bottom: 20px; right: 20px; width: 80px; height: 80px; border-radius: 50%; font-size: 16px; }
+#btn-break { bottom: 110px; right: 20px; width: 70px; height: 56px; font-size: 13px; background: rgba(180,60,60,0.4); }
+#btn-place { bottom: 110px; right: 100px; width: 70px; height: 56px; font-size: 13px; background: rgba(60,120,180,0.4); }
+#btn-eat { bottom: 176px; right: 60px; width: 70px; height: 50px; font-size: 13px; background: rgba(180,120,40,0.4); }
+#mode-indicator {
+  position: fixed; top: 10px; right: 10px; color: #fff; font-size: 14px;
+  font-family: 'Courier New', monospace; text-shadow: 2px 2px 0 #000;
+  pointer-events: none; z-index: 20; display: none;
+}
 </style>
 </head>
 <body>
@@ -60,10 +83,16 @@ canvas { display: block; image-rendering: pixelated; }
   <p>Penguin Edition</p>
   <button onclick="startGame()">Play</button>
   <div id="controls-info">
-    WASD / Arrow Keys - Move &amp; Jump<br>
-    Left Click - Break Block | Right Click - Place Block<br>
-    1-9 - Select Hotbar Slot | E - Eat Steak<br>
-    Mouse Wheel - Scroll Hotbar
+    <span class="desktop-controls">
+      WASD / Arrow Keys - Move &amp; Jump<br>
+      Left Click - Break Block | Right Click - Place Block<br>
+      1-9 - Select Hotbar Slot | E - Eat Steak
+    </span>
+    <span class="touch-controls-info" style="display:none;">
+      Tap the world to target a block<br>
+      Use on-screen buttons to move, jump, mine, place &amp; eat<br>
+      Tap hotbar slots to select items
+    </span>
   </div>
 </div>
 <div id="death-screen">
@@ -76,6 +105,15 @@ canvas { display: block; image-rendering: pixelated; }
   <div id="coords"></div>
 </div>
 <div id="hotbar"></div>
+<div id="touch-controls">
+  <div id="btn-left" class="touch-btn">&larr;</div>
+  <div id="btn-right" class="touch-btn">&rarr;</div>
+  <div id="btn-jump" class="touch-btn">JUMP</div>
+  <div id="btn-break" class="touch-btn">MINE</div>
+  <div id="btn-place" class="touch-btn">PLACE</div>
+  <div id="btn-eat" class="touch-btn">EAT</div>
+</div>
+<div id="mode-indicator"></div>
 <canvas id="game"></canvas>
 
 <script>
@@ -289,9 +327,26 @@ function spawnFloatingText(x, y, text, color) {
 // ── Input ──
 const keys = {};
 let mouse = { x: 0, y: 0, left: false, right: false };
+let isTouch = false;
+let touchAction = ''; // 'break' or 'place'
 
+// Detect touch device
+function detectTouch() {
+  isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+  if (isTouch) {
+    document.getElementById('touch-controls').style.display = 'block';
+    document.getElementById('mode-indicator').style.display = 'block';
+    document.getElementById('hotbar').style.bottom = '100px';
+    document.querySelectorAll('.desktop-controls').forEach(e => e.style.display = 'none');
+    document.querySelectorAll('.touch-controls-info').forEach(e => e.style.display = 'inline');
+  }
+}
+
+// Keyboard input (still works if keyboard attached to iPad)
 window.addEventListener('keydown', e => { keys[e.code] = true; if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault(); });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// Mouse input (for non-touch)
 canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
 canvas.addEventListener('mousedown', e => { e.preventDefault(); if (e.button === 0) mouse.left = true; if (e.button === 2) mouse.right = true; });
 canvas.addEventListener('mouseup', e => { if (e.button === 0) mouse.left = false; if (e.button === 2) mouse.right = false; player.breakProgress = 0; player.breakTarget = null; });
@@ -305,6 +360,80 @@ window.addEventListener('keydown', e => {
   let n = parseInt(e.key);
   if (n >= 1 && n <= 9) { player.hotbarSlot = n - 1; updateHotbar(); }
   if (e.code === 'KeyE') eatSteak();
+});
+
+// ── Touch Controls ──
+let touchBtns = { left: false, right: false, jump: false, breaking: false, placing: false };
+
+function setupTouchBtn(id, key) {
+  let el = document.getElementById(id);
+  el.addEventListener('touchstart', e => { e.preventDefault(); touchBtns[key] = true; el.classList.add('active'); });
+  el.addEventListener('touchend', e => { e.preventDefault(); touchBtns[key] = false; el.classList.remove('active'); });
+  el.addEventListener('touchcancel', e => { touchBtns[key] = false; el.classList.remove('active'); });
+}
+setupTouchBtn('btn-left', 'left');
+setupTouchBtn('btn-right', 'right');
+setupTouchBtn('btn-jump', 'jump');
+
+// Break button - hold to mine targeted block
+document.getElementById('btn-break').addEventListener('touchstart', e => {
+  e.preventDefault(); touchBtns.breaking = true;
+  document.getElementById('btn-break').classList.add('active');
+});
+document.getElementById('btn-break').addEventListener('touchend', e => {
+  e.preventDefault(); touchBtns.breaking = false;
+  document.getElementById('btn-break').classList.remove('active');
+  player.breakProgress = 0; player.breakTarget = null;
+});
+document.getElementById('btn-break').addEventListener('touchcancel', e => {
+  touchBtns.breaking = false;
+  document.getElementById('btn-break').classList.remove('active');
+  player.breakProgress = 0; player.breakTarget = null;
+});
+
+// Place button - tap to place at targeted block
+document.getElementById('btn-place').addEventListener('touchstart', e => {
+  e.preventDefault(); touchBtns.placing = true;
+  document.getElementById('btn-place').classList.add('active');
+});
+document.getElementById('btn-place').addEventListener('touchend', e => {
+  e.preventDefault(); touchBtns.placing = false;
+  document.getElementById('btn-place').classList.remove('active');
+});
+document.getElementById('btn-place').addEventListener('touchcancel', e => {
+  touchBtns.placing = false;
+  document.getElementById('btn-place').classList.remove('active');
+});
+
+// Eat button
+document.getElementById('btn-eat').addEventListener('touchstart', e => {
+  e.preventDefault();
+  document.getElementById('btn-eat').classList.add('active');
+  eatSteak();
+});
+document.getElementById('btn-eat').addEventListener('touchend', e => {
+  e.preventDefault();
+  document.getElementById('btn-eat').classList.remove('active');
+});
+
+// Tap on game canvas to set target crosshair position
+let touchTarget = { x: 0, y: 0, active: false };
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  let t = e.touches[0];
+  touchTarget.x = t.clientX;
+  touchTarget.y = t.clientY;
+  touchTarget.active = true;
+  mouse.x = t.clientX;
+  mouse.y = t.clientY;
+});
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  let t = e.touches[0];
+  touchTarget.x = t.clientX;
+  touchTarget.y = t.clientY;
+  mouse.x = t.clientX;
+  mouse.y = t.clientY;
 });
 
 function eatSteak() {
@@ -364,11 +493,14 @@ let hungerTimer = 0;
 
 function startGame() {
   document.getElementById('title-screen').style.display = 'none';
+  detectTouch();
   generateWorld();
   initPlayer();
   spawnAxolotls();
   gameRunning = true;
   updateHotbar();
+  // On touch, set initial target to center of screen
+  if (isTouch) { mouse.x = canvas.width / 2; mouse.y = canvas.height / 2; touchTarget.active = true; }
   requestAnimationFrame(gameLoop);
 }
 
@@ -563,11 +695,11 @@ let lastTime = 0;
 let attackCooldown = 0;
 
 function update() {
-  // Player movement
+  // Player movement (keyboard + touch)
   player.vx = 0;
-  if (keys['KeyA'] || keys['ArrowLeft']) { player.vx = -MOVE_SPEED; player.dir = -1; }
-  if (keys['KeyD'] || keys['ArrowRight']) { player.vx = MOVE_SPEED; player.dir = 1; }
-  if ((keys['KeyW'] || keys['ArrowUp'] || keys['Space']) && player.onGround) {
+  if (keys['KeyA'] || keys['ArrowLeft'] || touchBtns.left) { player.vx = -MOVE_SPEED; player.dir = -1; }
+  if (keys['KeyD'] || keys['ArrowRight'] || touchBtns.right) { player.vx = MOVE_SPEED; player.dir = 1; }
+  if ((keys['KeyW'] || keys['ArrowUp'] || keys['Space'] || touchBtns.jump) && player.onGround) {
     player.vy = JUMP_FORCE;
   }
 
@@ -614,8 +746,12 @@ function update() {
   // Attack cooldown
   if (attackCooldown > 0) attackCooldown--;
 
-  // Breaking blocks
-  if (mouse.left && inReach && mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) {
+  // Determine if breaking/placing (keyboard+mouse OR touch buttons)
+  let wantBreak = mouse.left || touchBtns.breaking;
+  let wantPlace = mouse.right || touchBtns.placing;
+
+  // Breaking blocks / attacking axolotls
+  if (wantBreak && inReach && mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) {
     let blockId = world[mtx][mty];
     // Check if clicking an axolotl first
     let hitAxo = false;
@@ -656,7 +792,7 @@ function update() {
   }
 
   // Placing blocks
-  if (mouse.right && inReach && mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) {
+  if (wantPlace && inReach && mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) {
     let slot = player.inventory[player.hotbarSlot];
     if (slot.id !== B.AIR && slot.id !== STEAK_ID && slot.count > 0 && world[mtx][mty] === B.AIR) {
       // Don't place inside player
@@ -667,6 +803,7 @@ function update() {
         slot.count--;
         if (slot.count <= 0) { slot.id = B.AIR; slot.count = 0; }
         mouse.right = false;
+        touchBtns.placing = false;
         updateHotbar();
       }
     }
@@ -777,15 +914,33 @@ function draw() {
   }
   ctx.globalAlpha = 1;
 
-  // Block highlight
+  // Block highlight / touch crosshair
   let mx = mouse.x + camX, my = mouse.y + camY;
   let mtx = Math.floor(mx / TILE), mty = Math.floor(my / TILE);
   let pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
   let dist = Math.sqrt((mtx * TILE + TILE / 2 - pcx) ** 2 + (mty * TILE + TILE / 2 - pcy) ** 2);
   if (dist < 5 * TILE && mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = isTouch ? 'rgba(255,255,100,0.7)' : 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = isTouch ? 3 : 2;
     ctx.strokeRect(mtx * TILE - camX, mty * TILE - camY, TILE, TILE);
+    // On touch, draw a small crosshair to show target
+    if (isTouch && touchTarget.active) {
+      let bsx = mtx * TILE - camX + TILE / 2, bsy = mty * TILE - camY + TILE / 2;
+      ctx.strokeStyle = 'rgba(255,255,100,0.5)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(bsx - 8, bsy); ctx.lineTo(bsx + 8, bsy);
+      ctx.moveTo(bsx, bsy - 8); ctx.lineTo(bsx, bsy + 8);
+      ctx.stroke();
+    }
+  }
+
+  // Touch mode indicator
+  if (isTouch) {
+    let indEl = document.getElementById('mode-indicator');
+    let targetBlock = (mtx >= 0 && mtx < COLS && mty >= 0 && mty < ROWS) ? world[mtx][mty] : B.AIR;
+    let blockName = BLOCK_NAMES[targetBlock] || (targetBlock === B.AIR ? 'Air' : '?');
+    indEl.textContent = dist < 5 * TILE ? `Target: ${blockName} (${mtx},${mty})` : 'Tap world to target';
   }
 
   drawUI();
